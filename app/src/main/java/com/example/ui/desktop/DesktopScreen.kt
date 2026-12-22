@@ -44,7 +44,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +71,7 @@ import com.example.R
 import com.example.data.model.DesktopAppId
 import com.example.data.model.WallpaperOption
 import com.example.data.model.WindowMode
+import com.example.domain.RuntimeComponent
 import com.example.ui.apps.BrowserApp
 import com.example.ui.apps.CalculatorApp
 import com.example.ui.apps.CodeEditorApp
@@ -107,6 +110,15 @@ fun TinyPcDesktopScreen(viewModel: DesktopViewModel) {
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri ->
     if (uri != null) viewModel.onExeFilePicked(uri)
+  }
+
+  // Zero-permission picker for Wine / Box64 / FEX / DXVK runtime packages (.zip, .tar.gz, binaries)
+  var pendingRuntimeComponent by remember { mutableStateOf(RuntimeComponent.BOX64) }
+  val fallbackRuntimeOverview = remember { viewModel.runtimeManager.inspectOverview() }
+  val runtimeArchiveLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri != null) viewModel.importRuntimeArchive(uri, pendingRuntimeComponent)
   }
 
   TinyPcTheme(darkTheme = true) {
@@ -280,14 +292,35 @@ fun TinyPcDesktopScreen(viewModel: DesktopViewModel) {
                     installedExes = installedExes,
                     pendingDraft = state.pendingExeDraft,
                     isImporting = state.isImportingExe,
+                    selectedTab = state.installerTabIndex,
+                    runtimeOverview = state.runtimeOverview ?: fallbackRuntimeOverview,
+                    runtimeBusy = state.runtimeBusy,
+                    runtimeStatusText = state.runtimeStatusText,
+                    runtimeDownloadProgress = state.runtimeDownloadProgress,
+                    onSelectTab = viewModel::setInstallerTab,
                     onPickExe = { exePickerLauncher.launch(arrayOf("*/*")) },
                     onCancelDraft = viewModel::cancelExeDraft,
                     onCompleteInstall = viewModel::completeExeInstall,
                     onLaunchExe = viewModel::openExeApp,
                     onUninstallExe = viewModel::uninstallExe,
+                    onRefreshRuntime = viewModel::refreshRuntimeOverview,
+                    onImportRuntimeArchive = { comp ->
+                      pendingRuntimeComponent = comp
+                      runtimeArchiveLauncher.launch(arrayOf("*/*"))
+                    },
+                    onDownloadRuntimeUrl = viewModel::downloadRuntimeFromUrl,
+                    onRemoveRuntimeComponent = viewModel::removeRuntimeComponent,
+                    onOpenReleasePage = { url -> viewModel.openApp(DesktopAppId.CHROMIUM, targetUrl = url) },
+                    onTranslatorChange = viewModel::setTranslatorEngine,
+                    onPresetChange = viewModel::setDynarecPreset,
+                    onDxvkHudChange = viewModel::setDxvkHud,
                   )
                   DesktopAppId.EXE_RUNNER -> ExeRunnerApp(
                     exe = installedExes.find { it.id == win.targetExeId },
+                    buildLaunchSpec = viewModel::buildExeLaunchSpec,
+                    onLaunchNative = viewModel::launchExeWithRuntime,
+                    onExportScript = viewModel::exportExeLaunchScript,
+                    onOpenRuntimeManager = viewModel::openRuntimeManagerTab,
                     onSaveConfig = viewModel::updateExeSettings,
                     onUninstall = viewModel::uninstallExe,
                   )

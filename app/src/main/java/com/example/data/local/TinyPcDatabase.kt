@@ -12,7 +12,7 @@ import androidx.room.RoomDatabase
     TerminalHistoryEntity::class,
     DesktopSettingEntity::class,
   ],
-  version = 2,
+  version = 3,
   exportSchema = false,
 )
 abstract class TinyPcDatabase : RoomDatabase() {

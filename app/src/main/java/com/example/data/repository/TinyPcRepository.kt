@@ -56,6 +56,9 @@ class TinyPcRepository(
       autoMaximize = map[KEY_AUTO_MAXIMIZE]?.toBooleanStrictOrNull() ?: false,
       volumePercent = map[KEY_VOLUME]?.toIntOrNull() ?: 75,
       soundMuted = map[KEY_MUTED]?.toBooleanStrictOrNull() ?: false,
+      translatorEngine = map[KEY_TRANSLATOR] ?: "box64",
+      dynarecPreset = map[KEY_DYNAREC_PRESET] ?: "compatibility",
+      dxvkHud = map[KEY_DXVK_HUD]?.toBooleanStrictOrNull() ?: false,
     )
   }
 
@@ -336,6 +339,9 @@ class TinyPcRepository(
     const val KEY_AUTO_MAXIMIZE = "auto_maximize"
     const val KEY_VOLUME = "volume"
     const val KEY_MUTED = "muted"
+    const val KEY_TRANSLATOR = "translator_engine"
+    const val KEY_DYNAREC_PRESET = "dynarec_preset"
+    const val KEY_DXVK_HUD = "dxvk_hud"
 
     fun normalizePath(raw: String): String {
       val input = raw.trim().replace("\\", "/").ifEmpty { "/C" }

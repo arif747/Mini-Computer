@@ -266,6 +266,9 @@ data class DesktopSettings(
   val showTopStats: Boolean = false,
   val volumePercent: Int = 75,
   val soundMuted: Boolean = false,
+  val translatorEngine: String = "box64",
+  val dynarecPreset: String = "compatibility",
+  val dxvkHud: Boolean = false,
 )
 
 // Helper for unused import avoidance

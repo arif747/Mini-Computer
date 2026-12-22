@@ -38,6 +38,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,6 +58,8 @@ import com.example.data.local.InstalledExeEntity
 import com.example.data.model.DesktopSettings
 import com.example.data.repository.ImportedExeDraft
 import com.example.domain.PeParser
+import com.example.domain.RuntimeComponent
+import com.example.domain.RuntimeOverview
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldAccent
@@ -67,6 +71,12 @@ fun ExeInstallerApp(
   installedExes: List<InstalledExeEntity>,
   pendingDraft: ImportedExeDraft?,
   isImporting: Boolean,
+  selectedTab: Int,
+  runtimeOverview: RuntimeOverview,
+  runtimeBusy: Boolean,
+  runtimeStatusText: String?,
+  runtimeDownloadProgress: Float,
+  onSelectTab: (Int) -> Unit,
   onPickExe: () -> Unit,
   onCancelDraft: () -> Unit,
   onCompleteInstall: (
@@ -81,6 +91,14 @@ fun ExeInstallerApp(
   ) -> Unit,
   onLaunchExe: (InstalledExeEntity) -> Unit,
   onUninstallExe: (InstalledExeEntity) -> Unit,
+  onRefreshRuntime: () -> Unit,
+  onImportRuntimeArchive: (RuntimeComponent) -> Unit,
+  onDownloadRuntimeUrl: (RuntimeComponent, String) -> Unit,
+  onRemoveRuntimeComponent: (RuntimeComponent) -> Unit,
+  onOpenReleasePage: (String) -> Unit,
+  onTranslatorChange: (String) -> Unit,
+  onPresetChange: (String) -> Unit,
+  onDxvkHudChange: (Boolean) -> Unit,
 ) {
   if (pendingDraft != null) {
     ExeSetupWizard(
@@ -91,6 +109,34 @@ fun ExeInstallerApp(
     )
     return
   }
+
+  Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0F172A))) {
+    TabRow(selectedTabIndex = selectedTab, containerColor = Color(0xFF131C30), contentColor = EmeraldAccent) {
+      Tab(selected = selectedTab == 0, onClick = { onSelectTab(0) }, text = { Text("Pasang .EXE (${installedExes.size})") })
+      Tab(
+        selected = selectedTab == 1,
+        onClick = { onSelectTab(1) },
+        text = { Text(if (runtimeOverview.anyNativeReady) "Runtime Native ✓" else "Wine + Box64 / FEX") },
+      )
+    }
+    if (selectedTab == 1) {
+      RuntimeManagerPanel(
+        overview = runtimeOverview,
+        settings = settings,
+        isBusy = runtimeBusy,
+        statusText = runtimeStatusText,
+        downloadProgress = runtimeDownloadProgress,
+        onRefresh = onRefreshRuntime,
+        onImportArchive = onImportRuntimeArchive,
+        onDownloadUrl = onDownloadRuntimeUrl,
+        onRemoveComponent = onRemoveRuntimeComponent,
+        onOpenReleasePage = onOpenReleasePage,
+        onTranslatorChange = onTranslatorChange,
+        onPresetChange = onPresetChange,
+        onDxvkHudChange = onDxvkHudChange,
+      )
+      return@Column
+    }
 
   LazyColumn(
     modifier = Modifier
@@ -245,6 +291,7 @@ fun ExeInstallerApp(
       }
     }
   }
+}
 }
 
 @Composable

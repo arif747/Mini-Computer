@@ -2,6 +2,8 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +20,10 @@ import com.example.data.model.WallpaperOption
 import com.example.data.model.WindowMode
 import com.example.data.repository.ImportedExeDraft
 import com.example.data.repository.TinyPcRepository
+import com.example.domain.LaunchSpec
+import com.example.domain.RuntimeComponent
+import com.example.domain.RuntimeManager
+import com.example.domain.RuntimeOverview
 import com.example.domain.ShellInterpreter
 import com.example.domain.SystemTelemetryProvider
 import java.text.SimpleDateFormat
@@ -58,6 +64,11 @@ data class DesktopUiState(
   val browserPendingHtml: Pair<String, String>? = null,
   val pendingExeDraft: ImportedExeDraft? = null,
   val isImportingExe: Boolean = false,
+  val runtimeOverview: RuntimeOverview? = null,
+  val runtimeBusy: Boolean = false,
+  val runtimeStatusText: String? = null,
+  val runtimeDownloadProgress: Float = 0f,
+  val installerTabIndex: Int = 0,
   val notifications: List<String> = listOf(
     "Prefix C:\\ siap digunakan. Gunakan 'Pasang EXE' untuk mengimpor file .exe asli.",
   ),
@@ -80,6 +91,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     settingDao = db.desktopSettingDao(),
   )
   private val telemetryProvider = SystemTelemetryProvider(application)
+  val runtimeManager = RuntimeManager(application)
   private val shell = ShellInterpreter(repository)
   private val lineIdGen = AtomicLong(1L)
   private var nextZIndex = 10
@@ -105,6 +117,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
 
   init {
     runBootSequence()
+    refreshRuntimeOverview()
     startTelemetryLoop()
     appendWelcomeTerminalLines()
   }
@@ -643,6 +656,76 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
   fun setAutoMaximize(enabled: Boolean) = viewModelScope.launch { repository.saveSetting(TinyPcRepository.KEY_AUTO_MAXIMIZE, enabled.toString()) }
   fun setVolume(vol: Int) = viewModelScope.launch { repository.saveSetting(TinyPcRepository.KEY_VOLUME, vol.coerceIn(0, 100).toString()) }
   fun setMuted(muted: Boolean) = viewModelScope.launch { repository.saveSetting(TinyPcRepository.KEY_MUTED, muted.toString()) }
+  fun setTranslatorEngine(engine: String) = viewModelScope.launch { repository.saveSetting(TinyPcRepository.KEY_TRANSLATOR, engine) }
+  fun setDynarecPreset(preset: String) = viewModelScope.launch { repository.saveSetting(TinyPcRepository.KEY_DYNAREC_PRESET, preset) }
+  fun setDxvkHud(enabled: Boolean) = viewModelScope.launch { repository.saveSetting(TinyPcRepository.KEY_DXVK_HUD, enabled.toString()) }
+
+  // --- Native Wine + Box64/FEX Runtime Manager ---
+  fun setInstallerTab(index: Int) = _uiState.update { it.copy(installerTabIndex = index) }
+
+  fun openRuntimeManagerTab() {
+    refreshRuntimeOverview()
+    _uiState.update { it.copy(installerTabIndex = 1) }
+    openApp(DesktopAppId.EXE_INSTALLER)
+  }
+
+  fun refreshRuntimeOverview() {
+    val overview = runtimeManager.inspectOverview()
+    _uiState.update { it.copy(runtimeOverview = overview) }
+  }
+
+  fun importRuntimeArchive(uri: Uri, component: RuntimeComponent) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(runtimeBusy = true, runtimeDownloadProgress = 0f, runtimeStatusText = "Mempersiapkan ${component.displayName}...") }
+      val res = runtimeManager.importRuntimeArchive(uri, component) { msg ->
+        _uiState.update { it.copy(runtimeStatusText = msg) }
+      }
+      refreshRuntimeOverview()
+      val message = res.getOrElse { "Gagal impor: ${it.message}" }
+      _uiState.update { it.copy(runtimeBusy = false, runtimeDownloadProgress = 0f, runtimeStatusText = message) }
+      showToast(message)
+    }
+  }
+
+  fun downloadRuntimeFromUrl(component: RuntimeComponent, url: String) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(runtimeBusy = true, runtimeDownloadProgress = 0f, runtimeStatusText = "Menghubungkan...") }
+      val res = runtimeManager.downloadRuntimeFromUrl(url, component) { msg, frac ->
+        _uiState.update { it.copy(runtimeStatusText = msg, runtimeDownloadProgress = frac) }
+      }
+      refreshRuntimeOverview()
+      val message = res.getOrElse { "Gagal unduh: ${it.message}" }
+      _uiState.update { it.copy(runtimeBusy = false, runtimeDownloadProgress = 0f, runtimeStatusText = message) }
+      showToast(message)
+    }
+  }
+
+  fun removeRuntimeComponent(component: RuntimeComponent) {
+    viewModelScope.launch {
+      runtimeManager.removeComponent(component)
+      refreshRuntimeOverview()
+      showToast("${component.displayName} dihapus dari runtime/")
+    }
+  }
+
+  fun buildExeLaunchSpec(exe: InstalledExeEntity): LaunchSpec =
+    runtimeManager.buildLaunchSpec(exe, settings.value)
+
+  fun launchExeWithRuntime(spec: LaunchSpec, onLog: (String) -> Unit, onFinished: (Result<Int>) -> Unit) {
+    val mainHandler = Handler(Looper.getMainLooper())
+    viewModelScope.launch {
+      val res = runtimeManager.launchExeNative(spec) { line ->
+        mainHandler.post { onLog(line) }
+      }
+      onFinished(res)
+    }
+  }
+
+  fun exportExeLaunchScript(exe: InstalledExeEntity, spec: LaunchSpec) {
+    val safeName = exe.displayName.lowercase(Locale.US).replace(Regex("[^a-z0-9_]"), "_")
+    val path = "/C/Users/User/Scripts/run_${safeName}.sh"
+    saveFile(path, spec.shellScript)
+  }
   fun setIdentity(username: String, hostname: String) {
     viewModelScope.launch {
       if (username.isNotBlank()) repository.saveSetting(TinyPcRepository.KEY_USERNAME, username.trim())
