@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.InstalledExeEntity
 import com.example.data.model.DesktopSettings
 import com.example.data.repository.ImportedExeDraft
+import com.example.domain.GitHubReleaseAsset
 import com.example.domain.PeParser
 import com.example.domain.RuntimeComponent
 import com.example.domain.RuntimeOverview
@@ -76,6 +77,9 @@ fun ExeInstallerApp(
   runtimeBusy: Boolean,
   runtimeStatusText: String?,
   runtimeDownloadProgress: Float,
+  releaseAssetsComponent: RuntimeComponent?,
+  releaseAssetsLoading: Boolean,
+  releaseAssets: List<GitHubReleaseAsset>,
   onSelectTab: (Int) -> Unit,
   onPickExe: () -> Unit,
   onCancelDraft: () -> Unit,
@@ -94,6 +98,8 @@ fun ExeInstallerApp(
   onRefreshRuntime: () -> Unit,
   onImportRuntimeArchive: (RuntimeComponent) -> Unit,
   onDownloadRuntimeUrl: (RuntimeComponent, String) -> Unit,
+  onFetchReleaseAssets: (RuntimeComponent) -> Unit,
+  onDismissReleaseAssets: () -> Unit,
   onRemoveRuntimeComponent: (RuntimeComponent) -> Unit,
   onOpenReleasePage: (String) -> Unit,
   onTranslatorChange: (String) -> Unit,
@@ -126,9 +132,14 @@ fun ExeInstallerApp(
         isBusy = runtimeBusy,
         statusText = runtimeStatusText,
         downloadProgress = runtimeDownloadProgress,
+        releaseAssetsComponent = releaseAssetsComponent,
+        releaseAssetsLoading = releaseAssetsLoading,
+        releaseAssets = releaseAssets,
         onRefresh = onRefreshRuntime,
         onImportArchive = onImportRuntimeArchive,
         onDownloadUrl = onDownloadRuntimeUrl,
+        onFetchReleaseAssets = onFetchReleaseAssets,
+        onDismissReleaseAssets = onDismissReleaseAssets,
         onRemoveComponent = onRemoveRuntimeComponent,
         onOpenReleasePage = onOpenReleasePage,
         onTranslatorChange = onTranslatorChange,

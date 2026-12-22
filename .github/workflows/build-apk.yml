@@ -6,11 +6,36 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      bundle_wine_runtime:
+        description: 'Bundel langsung file Wine + Box64 + FEX + DXVK ke dalam APK'
+        type: boolean
+        default: true
+      wine_url:
+        description: 'URL langsung arsip Wine/Hangover ARM64 (opsional, kosong = otomatis GitHub Releases)'
+        type: string
+        default: ''
+      box64_url:
+        description: 'URL langsung arsip Box64 ARM64 (opsional, kosong = otomatis GitHub Releases)'
+        type: string
+        default: ''
+      fex_url:
+        description: 'URL langsung arsip FEX-Emu ARM64 (opsional, kosong = otomatis GitHub Releases)'
+        type: string
+        default: ''
+      dxvk_url:
+        description: 'URL langsung arsip DXVK .tar.gz (opsional, kosong = otomatis GitHub Releases)'
+        type: string
+        default: ''
+      bundle_wine_assets:
+        description: 'Sertakan penuh library/DLL Wine di assets/runtime (membuat APK lebih besar ~150-400MB)'
+        type: boolean
+        default: true
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
@@ -42,6 +67,23 @@ jobs:
             set +o pipefail
             yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           fi
+
+      - name: Bundle native Wine + Box64 / FEX / DXVK runtime
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_wine_runtime }}
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WINE_URL: ${{ inputs.wine_url }}
+          BOX64_URL: ${{ inputs.box64_url }}
+          FEX_URL: ${{ inputs.fex_url }}
+          DXVK_URL: ${{ inputs.dxvk_url }}
+          BUNDLE_WINE_ASSETS: ${{ inputs.bundle_wine_assets && '1' || '0' }}
+          REQUIRE_WINE: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jq xz-utils zstd unzip file
+          chmod +x scripts/fetch-wine-runtime.sh
+          bash scripts/fetch-wine-runtime.sh
 
       - name: Prepare debug keystore
         shell: bash
@@ -77,7 +119,7 @@ jobs:
             --no-daemon \
             --no-configuration-cache \
             --stacktrace \
-            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+            -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
 
       - name: Verify APK output
         run: ls -lh app/build/outputs/apk/debug/*.apk

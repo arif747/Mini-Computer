@@ -297,6 +297,9 @@ fun TinyPcDesktopScreen(viewModel: DesktopViewModel) {
                     runtimeBusy = state.runtimeBusy,
                     runtimeStatusText = state.runtimeStatusText,
                     runtimeDownloadProgress = state.runtimeDownloadProgress,
+                    releaseAssetsComponent = state.releaseAssetsComponent,
+                    releaseAssetsLoading = state.releaseAssetsLoading,
+                    releaseAssets = state.releaseAssets,
                     onSelectTab = viewModel::setInstallerTab,
                     onPickExe = { exePickerLauncher.launch(arrayOf("*/*")) },
                     onCancelDraft = viewModel::cancelExeDraft,
@@ -309,6 +312,8 @@ fun TinyPcDesktopScreen(viewModel: DesktopViewModel) {
                       runtimeArchiveLauncher.launch(arrayOf("*/*"))
                     },
                     onDownloadRuntimeUrl = viewModel::downloadRuntimeFromUrl,
+                    onFetchReleaseAssets = viewModel::fetchRuntimeReleaseAssets,
+                    onDismissReleaseAssets = viewModel::dismissReleaseAssets,
                     onRemoveRuntimeComponent = viewModel::removeRuntimeComponent,
                     onOpenReleasePage = { url -> viewModel.openApp(DesktopAppId.CHROMIUM, targetUrl = url) },
                     onTranslatorChange = viewModel::setTranslatorEngine,

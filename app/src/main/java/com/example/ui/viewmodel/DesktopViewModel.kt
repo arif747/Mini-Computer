@@ -20,6 +20,7 @@ import com.example.data.model.WallpaperOption
 import com.example.data.model.WindowMode
 import com.example.data.repository.ImportedExeDraft
 import com.example.data.repository.TinyPcRepository
+import com.example.domain.GitHubReleaseAsset
 import com.example.domain.LaunchSpec
 import com.example.domain.RuntimeComponent
 import com.example.domain.RuntimeManager
@@ -68,6 +69,9 @@ data class DesktopUiState(
   val runtimeBusy: Boolean = false,
   val runtimeStatusText: String? = null,
   val runtimeDownloadProgress: Float = 0f,
+  val releaseAssetsComponent: RuntimeComponent? = null,
+  val releaseAssetsLoading: Boolean = false,
+  val releaseAssets: List<GitHubReleaseAsset> = emptyList(),
   val installerTabIndex: Int = 0,
   val notifications: List<String> = listOf(
     "Prefix C:\\ siap digunakan. Gunakan 'Pasang EXE' untuk mengimpor file .exe asli.",
@@ -118,8 +122,30 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
   init {
     runBootSequence()
     refreshRuntimeOverview()
+    extractBundledRuntimeOnStartup()
     startTelemetryLoop()
     appendWelcomeTerminalLines()
+  }
+
+  private fun extractBundledRuntimeOnStartup() {
+    viewModelScope.launch {
+      val res = runtimeManager.extractBundledAssetsIfPresent { msg ->
+        _uiState.update { it.copy(runtimeBusy = true, runtimeStatusText = msg) }
+      }
+      val count = res.getOrDefault(0)
+      if (count > 0) {
+        refreshRuntimeOverview()
+        _uiState.update {
+          it.copy(
+            runtimeBusy = false,
+            runtimeStatusText = "$count paket runtime bawaan APK siap digunakan!",
+          )
+        }
+        showToast("$count paket Wine/runtime bawaan APK diekstrak")
+      } else {
+        _uiState.update { if (it.runtimeBusy) it.copy(runtimeBusy = false) else it }
+      }
+    }
   }
 
   private fun runBootSequence() {
@@ -697,6 +723,46 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
       val message = res.getOrElse { "Gagal unduh: ${it.message}" }
       _uiState.update { it.copy(runtimeBusy = false, runtimeDownloadProgress = 0f, runtimeStatusText = message) }
       showToast(message)
+    }
+  }
+
+  fun fetchRuntimeReleaseAssets(component: RuntimeComponent) {
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          releaseAssetsComponent = component,
+          releaseAssetsLoading = true,
+          releaseAssets = emptyList(),
+          runtimeStatusText = "Memuat daftar rilis ${component.displayName} dari GitHub...",
+        )
+      }
+      val res = runtimeManager.fetchReleaseAssets(component)
+      if (res.isSuccess) {
+        val list = res.getOrThrow()
+        _uiState.update {
+          it.copy(
+            releaseAssetsLoading = false,
+            releaseAssets = list,
+            runtimeStatusText = if (list.isEmpty()) "Tidak ada aset arsip yang cocok ditemukan." else "${list.size} file rilis ${component.displayName} ditemukan.",
+          )
+        }
+      } else {
+        val msg = "Gagal memuat rilis GitHub: ${res.exceptionOrNull()?.message}"
+        _uiState.update {
+          it.copy(
+            releaseAssetsLoading = false,
+            releaseAssets = emptyList(),
+            runtimeStatusText = msg,
+          )
+        }
+        showToast(msg)
+      }
+    }
+  }
+
+  fun dismissReleaseAssets() {
+    _uiState.update {
+      it.copy(releaseAssetsComponent = null, releaseAssetsLoading = false, releaseAssets = emptyList())
     }
   }
 

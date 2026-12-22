@@ -21,6 +21,7 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 
 enum class RuntimeComponent(
   val id: String,
@@ -28,15 +29,17 @@ enum class RuntimeComponent(
   val subtitle: String,
   val binaryHints: List<String>,
   val officialReleasesUrl: String,
+  val githubRepos: List<String>,
   val description: String,
 ) {
   WINE(
     id = "wine",
     displayName = "Wine / Hangover",
     subtitle = "Lapisan kompatibilitas Win32 API & DLL",
-    binaryHints = listOf("wine", "wine64", "libwine.so", "wineserver"),
+    binaryHints = listOf("wine", "wine64", "libwine.so", "libwine64.so", "wineserver", "libwineserver.so"),
     officialReleasesUrl = "https://github.com/AndreRH/hangover/releases",
-    description = "Menerjemahkan panggilan Windows API ke Linux/Android. Mendukung Hangover atau Kron4ek Wine-Builds.",
+    githubRepos = listOf("alexvorxx/hangover-termux", "AndreRH/hangover", "GameNative/proton-wine"),
+    description = "Menerjemahkan panggilan Windows API ke Linux/Android. Mendukung Hangover (Bionic/ARM64) atau Proton-Wine.",
   ),
   BOX64(
     id = "box64",
@@ -44,6 +47,7 @@ enum class RuntimeComponent(
     subtitle = "Emulator x86_64 → ARM64 (Dynarec)",
     binaryHints = listOf("box64", "libbox64.so"),
     officialReleasesUrl = "https://github.com/ptitSeb/box64/releases",
+    githubRepos = listOf("The412Banner/Nightlies", "ptitSeb/box64"),
     description = "Penerjemah instruksi x86_64 berkecepatan tinggi dengan dynarec untuk perangkat ARM64.",
   ),
   FEX(
@@ -52,6 +56,7 @@ enum class RuntimeComponent(
     subtitle = "Emulator x86/x86_64 → ARM64 Modern",
     binaryHints = listOf("FEXLoader", "fex", "libFEXLoader.so", "libwow64fex.dll"),
     officialReleasesUrl = "https://github.com/FEX-Emu/FEX/releases",
+    githubRepos = listOf("The412Banner/Nightlies", "FEX-Emu/FEX"),
     description = "Backend emulasi modern yang sering dipakai pada Wine WoW64/ARM64EC dan game PC terbaru.",
   ),
   DXVK(
@@ -60,9 +65,18 @@ enum class RuntimeComponent(
     subtitle = "Translasi Direct3D 8/9/10/11 → Vulkan",
     binaryHints = listOf("d3d11.dll", "d3d9.dll", "dxgi.dll", "libdxvk.so"),
     officialReleasesUrl = "https://github.com/doitsujin/dxvk/releases",
+    githubRepos = listOf("doitsujin/dxvk"),
     description = "Mengonversi panggilan grafis Direct3D game/aplikasi Windows menjadi Vulkan berkinerja tinggi.",
   ),
 }
+
+data class GitHubReleaseAsset(
+  val repo: String,
+  val tagName: String,
+  val name: String,
+  val downloadUrl: String,
+  val sizeBytes: Long,
+)
 
 data class RuntimeComponentStatus(
   val component: RuntimeComponent,
@@ -89,6 +103,7 @@ data class DeviceRuntimeCapabilities(
 data class RuntimeOverview(
   val components: List<RuntimeComponentStatus>,
   val capabilities: DeviceRuntimeCapabilities,
+  val bundledManifest: String? = null,
 ) {
   fun statusOf(component: RuntimeComponent): RuntimeComponentStatus =
     components.first { it.component == component }
@@ -131,7 +146,95 @@ class RuntimeManager(private val context: Context) {
     return RuntimeOverview(
       components = statuses,
       capabilities = readCapabilities(nativeDir),
+      bundledManifest = readBundledManifest(),
     )
+  }
+
+  private fun readBundledManifest(): String? = try {
+    val entries = context.assets.list("runtime").orEmpty()
+    if ("bundled-manifest.txt" in entries) {
+      context.assets.open("runtime/bundled-manifest.txt").bufferedReader().use { it.readText() }.trim().takeIf { it.isNotEmpty() }
+    } else null
+  } catch (_: Exception) {
+    null
+  }
+
+  suspend fun extractBundledAssetsIfPresent(onProgress: (String) -> Unit): Result<Int> = withContext(Dispatchers.IO) {
+    try {
+      val entries = context.assets.list("runtime").orEmpty()
+      var extracted = 0
+      for (name in entries) {
+        val lower = name.lowercase(Locale.US)
+        if (lower == "bundled-manifest.txt") continue
+        val comp = RuntimeComponent.entries.firstOrNull { lower.startsWith(it.id) } ?: continue
+        val marker = File(componentDir(comp), ".extracted_$name")
+        if (marker.exists()) continue
+        onProgress("Mengekstrak bundel ${comp.displayName} ($name)...")
+        context.assets.open("runtime/$name").use { raw ->
+          val res = extractStreamByName(name, BufferedInputStream(raw), componentDir(comp), onProgress)
+          if (res.isSuccess) {
+            marker.writeText(System.currentTimeMillis().toString())
+            extracted += 1
+          }
+        }
+      }
+      Result.success(extracted)
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun fetchReleaseAssets(component: RuntimeComponent): Result<List<GitHubReleaseAsset>> = withContext(Dispatchers.IO) {
+    val collected = mutableListOf<GitHubReleaseAsset>()
+    var lastError: Exception? = null
+    for (repo in component.githubRepos) {
+      var conn: HttpURLConnection? = null
+      try {
+        val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=3"
+        conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+          connectTimeout = 10000
+          readTimeout = 15000
+          setRequestProperty("Accept", "application/vnd.github+json")
+          setRequestProperty("User-Agent", "TinyPC-Android/2.5")
+        }
+        if (conn.responseCode !in 200..299) continue
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val releases = JSONArray(body)
+        for (i in 0 until releases.length()) {
+          val rel = releases.optJSONObject(i) ?: continue
+          val tag = rel.optString("tag_name", "latest")
+          val assets = rel.optJSONArray("assets") ?: continue
+          for (j in 0 until assets.length()) {
+            val a = assets.optJSONObject(j) ?: continue
+            val name = a.optString("name", "")
+            val url = a.optString("browser_download_url", "")
+            val size = a.optLong("size", 0L)
+            val lower = name.lowercase(Locale.US)
+            val matchesArch = component == RuntimeComponent.DXVK ||
+              lower.contains("arm64") || lower.contains("aarch64") ||
+              lower.contains("box64") || lower.contains("fex") ||
+              lower.contains("wine") || lower.contains("hangover") ||
+              lower.contains("proton")
+            val matchesExt = lower.endsWith(".tar.gz") || lower.endsWith(".tgz") ||
+              lower.endsWith(".zip") || lower.endsWith(".tar.xz") ||
+              lower.endsWith(".wcp") || lower.endsWith(".tar")
+            if (matchesArch && matchesExt && url.startsWith("https://")) {
+              collected.add(GitHubReleaseAsset(repo = repo, tagName = tag, name = name, downloadUrl = url, sizeBytes = size))
+            }
+          }
+        }
+      } catch (e: Exception) {
+        lastError = e
+      } finally {
+        conn?.disconnect()
+      }
+      if (collected.size >= 12) break
+    }
+    if (collected.isEmpty() && lastError != null) {
+      Result.failure(lastError)
+    } else {
+      Result.success(collected.distinctBy { it.downloadUrl }.take(14))
+    }
   }
 
   private fun readCapabilities(nativeDir: File): DeviceRuntimeCapabilities {
@@ -302,13 +405,26 @@ class RuntimeManager(private val context: Context) {
     targetDir: File,
     onProgress: (String) -> Unit,
   ): Result<String> {
+    val buffered = if (input is BufferedInputStream) input else BufferedInputStream(input)
+    buffered.mark(512)
+    val magic = ByteArray(6)
+    val readMagic = buffered.read(magic)
+    buffered.reset()
+
+    val isZipMagic = readMagic >= 4 && magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte()
+    val isGzipMagic = readMagic >= 2 && magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte()
+    val isXzMagic = readMagic >= 6 && magic[0] == 0xFD.toByte() && magic[1] == 0x37.toByte() &&
+      magic[2] == 0x7A.toByte() && magic[3] == 0x58.toByte() && magic[4] == 0x5A.toByte()
+    val isZstMagic = readMagic >= 4 && magic[0] == 0x28.toByte() && magic[1] == 0xB5.toByte() &&
+      magic[2] == 0x2F.toByte() && magic[3] == 0xFD.toByte()
+
     val lower = fileName.lowercase(Locale.US)
     val canonicalTarget = targetDir.canonicalPath
 
     return when {
-      lower.endsWith(".zip") -> {
+      isZipMagic || lower.endsWith(".zip") -> {
         var count = 0
-        ZipInputStream(input).use { zis ->
+        ZipInputStream(buffered).use { zis ->
           while (true) {
             val entry = zis.nextEntry ?: break
             val outFile = File(targetDir, entry.name)
@@ -332,27 +448,27 @@ class RuntimeManager(private val context: Context) {
         }
         Result.success("Berhasil mengekstrak $count berkas dari $fileName")
       }
-      lower.endsWith(".tar.gz") || lower.endsWith(".tgz") -> {
-        val count = extractTar(GZIPInputStream(input), targetDir, canonicalTarget, onProgress)
+      isGzipMagic || lower.endsWith(".tar.gz") || lower.endsWith(".tgz") -> {
+        val count = extractTar(GZIPInputStream(buffered), targetDir, canonicalTarget, onProgress)
         Result.success("Berhasil mengekstrak $count berkas dari $fileName")
       }
       lower.endsWith(".tar") -> {
-        val count = extractTar(input, targetDir, canonicalTarget, onProgress)
+        val count = extractTar(buffered, targetDir, canonicalTarget, onProgress)
         Result.success("Berhasil mengekstrak $count berkas dari $fileName")
       }
-      lower.endsWith(".xz") || lower.endsWith(".txz") || lower.endsWith(".zst") -> {
+      isXzMagic || isZstMagic || lower.endsWith(".xz") || lower.endsWith(".txz") || lower.endsWith(".zst") -> {
         // Save archive honestly; pure Kotlin does not bundle native xz/zstd decompressor
         val saved = File(targetDir, fileName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
-        FileOutputStream(saved).use { out -> input.copyTo(out) }
+        FileOutputStream(saved).use { out -> buffered.copyTo(out) }
         Result.success(
-          "Arsip $fileName disimpan (${PeParser.formatBytes(saved.length())}). Ekstrak .tar.xz/.zst perlu dikonversi ke .tar.gz atau .zip terlebih dahulu."
+          "Arsip $fileName disimpan (${PeParser.formatBytes(saved.length())}). Ekstrak otomatis di HP mendukung .zip/.tar.gz; untuk .tar.xz/.zst/.wcp gunakan bundler GitHub Actions atau konversi ke .tar.gz."
         )
       }
       else -> {
         // Single binary file drop (e.g. box64, wine64, FEXLoader, d3d11.dll)
         val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val outFile = File(targetDir, safeName)
-        FileOutputStream(outFile).use { out -> input.copyTo(out) }
+        FileOutputStream(outFile).use { out -> buffered.copyTo(out) }
         maybeMarkExecutable(outFile)
         Result.success("Berkas $safeName disimpan (${PeParser.formatBytes(outFile.length())})")
       }

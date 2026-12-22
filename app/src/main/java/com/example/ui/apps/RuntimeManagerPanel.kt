@@ -3,8 +3,9 @@ package com.example.ui.apps
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -51,8 +55,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DesktopSettings
+import com.example.domain.GitHubReleaseAsset
 import com.example.domain.PeParser
 import com.example.domain.RuntimeComponent
 import com.example.domain.RuntimeOverview
@@ -62,6 +68,7 @@ import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.RoseAccent
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RuntimeManagerPanel(
   overview: RuntimeOverview,
@@ -69,16 +76,21 @@ fun RuntimeManagerPanel(
   isBusy: Boolean,
   statusText: String?,
   downloadProgress: Float,
+  releaseAssetsComponent: RuntimeComponent?,
+  releaseAssetsLoading: Boolean,
+  releaseAssets: List<GitHubReleaseAsset>,
   onRefresh: () -> Unit,
   onImportArchive: (RuntimeComponent) -> Unit,
   onDownloadUrl: (RuntimeComponent, String) -> Unit,
+  onFetchReleaseAssets: (RuntimeComponent) -> Unit,
+  onDismissReleaseAssets: () -> Unit,
   onRemoveComponent: (RuntimeComponent) -> Unit,
   onOpenReleasePage: (String) -> Unit,
   onTranslatorChange: (String) -> Unit,
   onPresetChange: (String) -> Unit,
   onDxvkHudChange: (Boolean) -> Unit,
 ) {
-  var selectedDownloadTarget by remember { mutableStateOf(RuntimeComponent.BOX64) }
+  var selectedDownloadTarget by remember { mutableStateOf(RuntimeComponent.WINE) }
   var customUrl by remember { mutableStateOf("") }
 
   LazyColumn(
@@ -88,6 +100,30 @@ fun RuntimeManagerPanel(
     contentPadding = PaddingValues(12.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
+    // Bundled Manifest Banner (if built with GitHub Actions bundle_wine_runtime=true)
+    if (overview.bundledManifest != null) {
+      item {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = EmeraldAccent.copy(alpha = 0.14f),
+          border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.55f)),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldAccent, modifier = Modifier.size(18.dp))
+              Text("Runtime Terbundel di Dalam APK", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = EmeraldAccent)
+            }
+            Text(
+              overview.bundledManifest,
+              style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFont),
+              color = Color(0xFFD1FAE5),
+            )
+          }
+        }
+      }
+    }
+
     // Device Capabilities Banner
     item {
       val caps = overview.capabilities
@@ -120,7 +156,7 @@ fun RuntimeManagerPanel(
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFont),
             color = Color(0xFFCBD5E1),
           )
-          if (caps.wxRestricted) {
+          if (caps.wxRestricted && overview.bundledManifest == null) {
             Surface(
               shape = RoundedCornerShape(6.dp),
               color = AmberAccent.copy(alpha = 0.14f),
@@ -129,7 +165,7 @@ fun RuntimeManagerPanel(
               Row(modifier = Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Rounded.Info, contentDescription = null, tint = AmberAccent, modifier = Modifier.size(15.dp))
                 Text(
-                  "Android 10+ membatasi eksekusi biner langsung dari filesDir (W^X). Untuk eksekusi native penuh tanpa root/proot, letakkan binary ARM64 (libwine.so, libbox64.so, libFEXLoader.so) di app/src/main/jniLibs/arm64-v8a/ saat build APK di GitHub Actions.",
+                  "Untuk membundel file asli Wine/Hangover + Box64 + FEX + DXVK langsung ke dalam APK, jalankan workflow 'Build TinyPC APK' di GitHub Actions dengan opsi bundle_wine_runtime = aktif (mengunduh & mengemas otomatis ke jniLibs/arm64-v8a/ dan assets/runtime/).",
                   style = MaterialTheme.typography.labelSmall,
                   color = Color(0xFFFDE68A),
                 )
@@ -173,12 +209,94 @@ fun RuntimeManagerPanel(
       }
     }
 
+    // GitHub Release Asset Picker Drawer (inline card)
+    if (releaseAssetsComponent != null) {
+      item {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = Color(0xFF111C33),
+          border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.5f)),
+          modifier = Modifier.fillMaxWidth().testTag("github_release_picker"),
+        ) {
+          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                "Rilis GitHub: ${releaseAssetsComponent.displayName}",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = EmeraldAccent,
+              )
+              IconButton(onClick = onDismissReleaseAssets) {
+                Icon(Icons.Rounded.Close, contentDescription = "Tutup daftar rilis", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
+              }
+            }
+            if (releaseAssetsLoading) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = EmeraldAccent, strokeWidth = 2.dp)
+                Text("Mengambil daftar file dari GitHub Releases API...", style = MaterialTheme.typography.bodySmall, color = Color(0xFFCBD5E1))
+              }
+            } else if (releaseAssets.isEmpty()) {
+              Text(
+                "Belum ada file arsip yang cocok (atau terkena batas rate GitHub). Buka halaman Rilis Resmi atau tempel URL manual.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFFDE68A),
+              )
+            } else {
+              releaseAssets.forEach { asset ->
+                Surface(
+                  shape = RoundedCornerShape(8.dp),
+                  color = Color(0xFF17233D),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        asset.name,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFont),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      Text(
+                        "${asset.repo} • ${asset.tagName} • ${PeParser.formatBytes(asset.sizeBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF94A3B8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                    Button(
+                      enabled = !isBusy,
+                      onClick = { onDownloadUrl(releaseAssetsComponent, asset.downloadUrl) },
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                      colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent, contentColor = Color(0xFF052016)),
+                    ) {
+                      Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(14.dp))
+                      Spacer(Modifier.width(4.dp))
+                      Text("Pasang", style = MaterialTheme.typography.labelSmall)
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Translator Engine & Dynarec Preset
     item {
       Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF151F33), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text("Mesin Translasi Default & Dynarec", style = MaterialTheme.typography.labelLarge, color = CyanAccent)
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("box64" to "Box64", "fex" to "FEX-Emu").forEach { (id, label) ->
               FilterChip(
                 selected = settings.translatorEngine == id,
@@ -186,7 +304,6 @@ fun RuntimeManagerPanel(
                 label = { Text(label) },
               )
             }
-            Spacer(Modifier.width(10.dp))
             listOf("performance" to "Cepat", "compatibility" to "Seimbang", "safe" to "Aman").forEach { (id, label) ->
               FilterChip(
                 selected = settings.dynarecPreset == id,
@@ -235,7 +352,18 @@ fun RuntimeManagerPanel(
             }
           }
           Text(comp.description, style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(
+              onClick = { onFetchReleaseAssets(comp) },
+              enabled = !isBusy,
+              colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = Color(0xFF041A24)),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+              modifier = Modifier.testTag("runtime_fetch_${comp.id}"),
+            ) {
+              Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+              Spacer(Modifier.width(5.dp))
+              Text("Cari Rilis GitHub", style = MaterialTheme.typography.labelSmall)
+            }
             FilledTonalButton(
               onClick = { onImportArchive(comp) },
               enabled = !isBusy,
@@ -244,7 +372,7 @@ fun RuntimeManagerPanel(
             ) {
               Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
               Spacer(Modifier.width(5.dp))
-              Text("Impor .zip/.tar.gz", style = MaterialTheme.typography.labelSmall)
+              Text("Impor Lokal", style = MaterialTheme.typography.labelSmall)
             }
             OutlinedButton(
               onClick = { onOpenReleasePage(comp.officialReleasesUrl) },
@@ -252,7 +380,7 @@ fun RuntimeManagerPanel(
             ) {
               Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
               Spacer(Modifier.width(5.dp))
-              Text("Rilis Resmi", style = MaterialTheme.typography.labelSmall)
+              Text("Web Rilis", style = MaterialTheme.typography.labelSmall)
             }
             if (status.isInstalled && status.detectedBinaryPath?.startsWith(overview.capabilities.nativeLibDir) != true) {
               IconButton(onClick = { onRemoveComponent(comp) }, enabled = !isBusy) {
@@ -268,8 +396,8 @@ fun RuntimeManagerPanel(
     item {
       Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF151F33), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("Unduh Langsung dari URL (.zip / .tar.gz)", style = MaterialTheme.typography.titleSmall, color = Color.White)
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text("Unduh Langsung dari URL (.zip / .tar.gz / .tar.xz / .wcp)", style = MaterialTheme.typography.titleSmall, color = Color.White)
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             RuntimeComponent.entries.forEach { comp ->
               FilterChip(
                 selected = selectedDownloadTarget == comp,
