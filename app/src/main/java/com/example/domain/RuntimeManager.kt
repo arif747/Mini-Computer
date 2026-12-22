@@ -37,27 +37,27 @@ enum class RuntimeComponent(
     displayName = "Wine / Hangover",
     subtitle = "Lapisan kompatibilitas Win32 API & DLL",
     binaryHints = listOf("wine", "wine64", "libwine.so", "libwine64.so", "wineserver", "libwineserver.so"),
-    officialReleasesUrl = "https://github.com/AndreRH/hangover/releases",
-    githubRepos = listOf("alexvorxx/hangover-termux", "AndreRH/hangover", "GameNative/proton-wine"),
-    description = "Menerjemahkan panggilan Windows API ke Linux/Android. Mendukung Hangover (Bionic/ARM64) atau Proton-Wine.",
+    officialReleasesUrl = "https://github.com/GameNative/proton-wine/releases",
+    githubRepos = listOf("alexvorxx/hangover-termux", "GameNative/proton-wine", "AndreRH/hangover", "Kron4ek/Wine-Builds"),
+    description = "Menerjemahkan panggilan Windows API ke Linux/Android. Mendukung Hangover (Bionic/ARM64), Proton-Wine ARM64EC, dan Kron4ek Wine.",
   ),
   BOX64(
     id = "box64",
     displayName = "Box64",
     subtitle = "Emulator x86_64 → ARM64 (Dynarec)",
     binaryHints = listOf("box64", "libbox64.so"),
-    officialReleasesUrl = "https://github.com/ptitSeb/box64/releases",
-    githubRepos = listOf("The412Banner/Nightlies", "ptitSeb/box64"),
+    officialReleasesUrl = "https://github.com/The412Banner/Nightlies/releases",
+    githubRepos = listOf("The412Banner/Nightlies", "Xnick417x/winlator-nightly-wcp", "ptitSeb/box64"),
     description = "Penerjemah instruksi x86_64 berkecepatan tinggi dengan dynarec untuk perangkat ARM64.",
   ),
   FEX(
     id = "fex",
-    displayName = "FEX-Emu",
-    subtitle = "Emulator x86/x86_64 → ARM64 Modern",
-    binaryHints = listOf("FEXLoader", "fex", "libFEXLoader.so", "libwow64fex.dll"),
-    officialReleasesUrl = "https://github.com/FEX-Emu/FEX/releases",
-    githubRepos = listOf("The412Banner/Nightlies", "FEX-Emu/FEX"),
-    description = "Backend emulasi modern yang sering dipakai pada Wine WoW64/ARM64EC dan game PC terbaru.",
+    displayName = "FEX-Emu / FEXCore",
+    subtitle = "Emulator x86/x86_64 → ARM64EC Modern",
+    binaryHints = listOf("FEXLoader", "fex", "libFEXLoader.so", "libarm64ecfex.so", "libwow64fex.so", "libFEXCore.so", "libwow64fex.dll", "libarm64ecfex.dll"),
+    officialReleasesUrl = "https://github.com/The412Banner/Nightlies/releases",
+    githubRepos = listOf("The412Banner/Nightlies", "Xnick417x/winlator-nightly-wcp"),
+    description = "Backend emulasi FEXCore modern (ARM64EC/WoW64) yang dipakai bersama Wine/Proton di Android.",
   ),
   DXVK(
     id = "dxvk",
@@ -187,10 +187,29 @@ class RuntimeManager(private val context: Context) {
   suspend fun fetchReleaseAssets(component: RuntimeComponent): Result<List<GitHubReleaseAsset>> = withContext(Dispatchers.IO) {
     val collected = mutableListOf<GitHubReleaseAsset>()
     var lastError: Exception? = null
+
+    fun matchesComponent(lowerName: String): Boolean = when (component) {
+      RuntimeComponent.WINE ->
+        lowerName.contains("hangover") || lowerName.contains("wine") || lowerName.contains("proton")
+      RuntimeComponent.BOX64 ->
+        lowerName.contains("box64")
+      RuntimeComponent.FEX ->
+        lowerName.contains("fex") || lowerName.contains("arm64ecfex") || lowerName.contains("wow64fex")
+      RuntimeComponent.DXVK ->
+        lowerName.contains("dxvk")
+    }
+
+    fun matchesSupportedExt(lowerName: String): Boolean =
+      lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") ||
+        lowerName.endsWith(".zip") || lowerName.endsWith(".tar.xz") ||
+        lowerName.endsWith(".tar.zst") || lowerName.endsWith(".tar") ||
+        lowerName.endsWith(".wcp") || lowerName.endsWith(".wcp.xz") ||
+        lowerName.endsWith(".wcp.zst") || lowerName.endsWith(".deb")
+
     for (repo in component.githubRepos) {
       var conn: HttpURLConnection? = null
       try {
-        val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=3"
+        val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=20"
         conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
           connectTimeout = 10000
           readTimeout = 15000
@@ -210,15 +229,7 @@ class RuntimeManager(private val context: Context) {
             val url = a.optString("browser_download_url", "")
             val size = a.optLong("size", 0L)
             val lower = name.lowercase(Locale.US)
-            val matchesArch = component == RuntimeComponent.DXVK ||
-              lower.contains("arm64") || lower.contains("aarch64") ||
-              lower.contains("box64") || lower.contains("fex") ||
-              lower.contains("wine") || lower.contains("hangover") ||
-              lower.contains("proton")
-            val matchesExt = lower.endsWith(".tar.gz") || lower.endsWith(".tgz") ||
-              lower.endsWith(".zip") || lower.endsWith(".tar.xz") ||
-              lower.endsWith(".wcp") || lower.endsWith(".tar")
-            if (matchesArch && matchesExt && url.startsWith("https://")) {
+            if (matchesComponent(lower) && matchesSupportedExt(lower) && url.startsWith("https://")) {
               collected.add(GitHubReleaseAsset(repo = repo, tagName = tag, name = name, downloadUrl = url, sizeBytes = size))
             }
           }
@@ -228,7 +239,46 @@ class RuntimeManager(private val context: Context) {
       } finally {
         conn?.disconnect()
       }
-      if (collected.size >= 12) break
+      if (collected.size >= 16) break
+    }
+
+    // Supplement with Winlator nightly contents.json (covers Box64, WOWBox64, FEXCore even on API rate limit)
+    if (component == RuntimeComponent.BOX64 || component == RuntimeComponent.FEX || component == RuntimeComponent.DXVK) {
+      var idxConn: HttpURLConnection? = null
+      try {
+        val idxUrl = "https://raw.githubusercontent.com/Xnick417x/winlator-nightly-wcp/refs/heads/main/contents.json"
+        idxConn = (URL(idxUrl).openConnection() as HttpURLConnection).apply {
+          connectTimeout = 8000
+          readTimeout = 12000
+          setRequestProperty("User-Agent", "TinyPC-Android/2.5")
+        }
+        if (idxConn.responseCode in 200..299) {
+          val items = JSONArray(idxConn.inputStream.bufferedReader().use { it.readText() })
+          for (i in 0 until items.length()) {
+            val obj = items.optJSONObject(i) ?: continue
+            val type = obj.optString("type", "").lowercase(Locale.US)
+            val verName = obj.optString("verName", obj.optString("ver", obj.optString("name", "nightly")))
+            val remoteUrl = obj.optString("remoteUrl", "").ifBlank { obj.optString("url", "") }
+            val fileName = remoteUrl.substringAfterLast('/').substringBefore('?').ifBlank { "$type-$verName.wcp" }
+            val lower = "${type}_$fileName".lowercase(Locale.US)
+            if (matchesComponent(lower) && remoteUrl.startsWith("https://")) {
+              collected.add(
+                GitHubReleaseAsset(
+                  repo = "winlator-nightly-wcp",
+                  tagName = verName,
+                  name = fileName,
+                  downloadUrl = remoteUrl,
+                  sizeBytes = 0L,
+                )
+              )
+            }
+          }
+        }
+      } catch (e: Exception) {
+        if (lastError == null) lastError = e
+      } finally {
+        idxConn?.disconnect()
+      }
     }
     if (collected.isEmpty() && lastError != null) {
       Result.failure(lastError)

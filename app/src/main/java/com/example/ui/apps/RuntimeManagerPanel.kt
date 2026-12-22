@@ -265,7 +265,10 @@ fun RuntimeManagerPanel(
                         overflow = TextOverflow.Ellipsis,
                       )
                       Text(
-                        "${asset.repo} • ${asset.tagName} • ${PeParser.formatBytes(asset.sizeBytes)}",
+                        buildString {
+                          append("${asset.repo} • ${asset.tagName}")
+                          if (asset.sizeBytes > 0L) append(" • ${PeParser.formatBytes(asset.sizeBytes)}")
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF94A3B8),
                         maxLines = 1,
