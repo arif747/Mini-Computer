@@ -1,0 +1,6 @@
+{
+  "name": "TinyPC",
+  "description": "Mini komputer desktop di Android dengan terminal, file manager, code editor, browser, kalkulator, monitor sistem, dan aplikasi yang dapat diinstal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

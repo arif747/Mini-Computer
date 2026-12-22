@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">TinyPC</string>
+    <string name="cd_start_menu">Menu Mulai Windows</string>
+    <string name="cd_search">Cari</string>
+    <string name="cd_task_view">Tampilan Tugas</string>
+    <string name="cd_window_minimize">Minimalkan</string>
+    <string name="cd_window_maximize">Maksimalkan</string>
+    <string name="cd_window_close">Tutup</string>
+    <string name="cd_cursor_toggle">Mode kursor mouse</string>
+    <string name="cd_show_desktop">Tampilkan desktop</string>
+    <string name="cd_install_exe">Pasang file EXE</string>
+    <string name="cd_back">Kembali</string>
+    <string name="cd_forward">Maju</string>
+    <string name="cd_reload">Muat ulang</string>
+    <string name="cd_save">Simpan</string>
+    <string name="cd_run">Jalankan</string>
+    <string name="cd_delete">Hapus</string>
+</resources>
